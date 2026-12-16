@@ -227,6 +227,17 @@ validate_url() {
     [[ "$1" =~ ^https?://[^/[:space:]]+ ]]
 }
 
+# IP / FQDN, optional :port — or a full http(s) URL (other port or path, reverse proxy)
+validate_graylog_address() {
+    local host="${1%:*}"
+    [[ "$1" == *://* ]] && { validate_url "$1"; return; }
+    if [[ "$1" == *:* ]]; then
+        validate_port "${1##*:}" || return 1
+    fi
+    # Digits and dots only: must be a valid IP, not a "domain" like 10.0.0.999
+    if [[ "$host" =~ ^[0-9.]+$ ]]; then validate_ip "$host"; else validate_domain "$host"; fi
+}
+
 # Interface name prefix: lowercase, short, not the kernel's own "eth"
 # (same reason Proxmox VE uses "nic")
 validate_pin_prefix() {
@@ -723,6 +734,11 @@ create_admin_user() {
     ' bash "${ssh_keys[@]}"
 }
 
+# 0 if root has no usable password (locked or never set)
+root_is_locked() {
+    [[ "$(passwd -S root 2>/dev/null | awk '{print $2}')" == "L" ]]
+}
+
 admin_has_sudo() {
     sudo -l -U debian 2>/dev/null | grep -q "NOPASSWD: ALL"
 }
@@ -743,6 +759,7 @@ configure_admin_sudo() {
     run_cmd "Verifying sudo access (debian)" admin_has_sudo
 }
 
+# Console login and su only — root SSH login is disabled by harden_ssh regardless
 secure_root_account() {
     run_cmd "Locking root account" passwd -l root
 }
@@ -989,6 +1006,43 @@ ControlSocket=/run/zabbix/agent.sock
 EOF
     "
     run_cmd_continue "Enabling Zabbix Agent" systemctl enable zabbix-agent2 || true
+}
+
+# graylog_api_url ADDRESS -> echoes the API URL the sidecar needs.
+# Bare address: port 9000 unless given, https if the server answers on it, else http
+# if that answers, else https. A full URL keeps its scheme and port.
+graylog_api_url() {
+    local address="$1" scheme
+    if [[ "$address" != *://* ]]; then
+        [[ "$address" == *:* ]] || address+=":9000"
+        for scheme in https http; do
+            # -k: only detects TLS here, the certificate is checked by the sidecar
+            if curl -sk -o /dev/null --connect-timeout 3 --max-time 5 "$scheme://$address/api/" 2>/dev/null; then
+                echo "$scheme://$address/api/"
+                return 0
+            fi
+        done
+        log_warning "No answer from Graylog at $address — assuming https" >&2
+        address="https://$address"
+    fi
+    [[ "$address" =~ /api/?$ ]] || address="${address%/}/api/"
+    echo "$address"
+}
+
+# Prompts for (or takes from config) all GRAYLOG_* settings; GRAYLOG_ADDRESS ends up as the API URL
+get_graylog_opts() {
+    get_opt GRAYLOG_ADDRESS "Graylog server address (IP or FQDN)" "" validate_graylog_address
+    command -v curl &>/dev/null || ensure_packages curl ca-certificates || true   # for https/http detection
+    GRAYLOG_ADDRESS=$(graylog_api_url "$GRAYLOG_ADDRESS")
+    log_info "Graylog API: $GRAYLOG_ADDRESS"
+    get_opt GRAYLOG_API_TOKEN "Graylog API token"
+    get_opt GRAYLOG_TAGS "Tags (comma separated)" "linux"
+    if [[ "$GRAYLOG_ADDRESS" == https://* ]]; then
+        get_yn GRAYLOG_TLS_SKIP_VERIFY "Skip TLS certificate verification (self-signed)?" n
+    else
+        log_warning "Graylog API over plain http — the API token is sent unencrypted"
+        GRAYLOG_TLS_SKIP_VERIFY=n
+    fi
 }
 
 # install_graylog URL TOKEN "tag1,tag2" y|n(tls_skip_verify)

@@ -24,6 +24,7 @@ ZABBIX_ADDRESS=
 ZABBIX_PORT=
 
 INSTALL_GRAYLOG=
+# IP or FQDN (port 9000, https/http detected), host:port or full URL
 GRAYLOG_ADDRESS=
 GRAYLOG_API_TOKEN=
 # Comma separated, e.g. linux,web
@@ -32,6 +33,9 @@ GRAYLOG_TLS_SKIP_VERIFY=
 
 # VM only. Swapfile size in GB, 0 = no swapfile
 SWAP_SIZE_GB=
+
+# Phase 2. Lock the root password: console login (and su) only, root SSH login is disabled either way
+LOCK_ROOT=
 
 # Phase 2. Switch http:// apt sources to https:// where the mirror supports it
 APT_HTTPS=

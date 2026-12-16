@@ -167,12 +167,7 @@ main() {
     # Graylog
     get_yn INSTALL_GRAYLOG "Install Graylog Sidecar?" n
     if [[ "$INSTALL_GRAYLOG" == "y" ]]; then
-        get_opt GRAYLOG_ADDRESS "Graylog server URL (e.g., https://graylog:9000/api/)" "" validate_url
-        # Sidecar needs the API endpoint
-        [[ "$GRAYLOG_ADDRESS" =~ /api/?$ ]] || GRAYLOG_ADDRESS="${GRAYLOG_ADDRESS%/}/api/"
-        get_opt GRAYLOG_API_TOKEN "Graylog API token"
-        get_opt GRAYLOG_TAGS "Tags (comma separated)" "linux"
-        get_yn GRAYLOG_TLS_SKIP_VERIFY "Skip TLS certificate verification (self-signed)?" n
+        get_graylog_opts
     fi
     echo ""
 
@@ -191,7 +186,7 @@ main() {
     fi
 
     # SSH keys for debian — required when it has none (clones of older templates),
-    # without them SSH hardening and root locking are skipped
+    # without them SSH hardening and the optional root lock are skipped
     local -a ssh_keys=()
     local existing_keys=0
     if [[ -f /home/debian/.ssh/authorized_keys ]]; then
@@ -199,6 +194,11 @@ main() {
     fi
     log_info "User debian has $existing_keys SSH key(s) — add more below or press Enter to keep them"
     read_ssh_keys ssh_keys $(( existing_keys > 0 ? 0 : 1 ))
+    echo ""
+
+    # Root password (console)
+    log_info "Root lock affects console login (and su) only — root SSH login is disabled either way"
+    get_yn LOCK_ROOT "Lock root password (no root login on the console)?" n
     echo ""
 
     # NFS shares (interactive, like SSH keys)
@@ -245,6 +245,13 @@ main() {
     echo "  Domain: $INSTANCE_DOMAIN"
     echo "  FQDN: $INSTANCE_HOSTNAME.$INSTANCE_DOMAIN"
     echo "  SSH keys (debian): $existing_keys existing + ${#ssh_keys[@]} new"
+    if [[ "$LOCK_ROOT" == "y" ]]; then
+        echo "  Root console login: will be locked"
+    elif root_is_locked; then
+        echo "  Root console login: already locked or no password set (left as is)"
+    else
+        echo "  Root console login: kept"
+    fi
     echo "  Timezone: $INSTANCE_TIMEZONE"
     echo "  APT sources to https: $APT_HTTPS"
     if [[ "$INSTALL_ZABBIX" == "y" ]]; then
@@ -349,15 +356,20 @@ main() {
     regenerate_ssh_keys
 
     # Lock down AFTER everything is configured and working.
-    # Root is only locked when key-only SSH and sudo for debian are in place — otherwise no way in.
+    # Root is only locked on request, and when key-only SSH and sudo for debian are in place — otherwise no way in.
     if harden_ssh; then
-        if admin_has_sudo; then
-            secure_root_account
-        else
-            log_warning "debian has no working sudo — root NOT locked"
+        if [[ "$LOCK_ROOT" == "y" ]]; then
+            if admin_has_sudo; then
+                secure_root_account
+            else
+                log_warning "debian has no working sudo — root NOT locked"
+            fi
         fi
     else
         log_warning "SSH not hardened and root not locked — fix SSH keys and re-run"
+    fi
+    if [[ "$LOCK_ROOT" != "y" ]] && root_is_locked; then
+        log_warning "Root has no usable password (locked in an older template or never set) — for console login run: passwd root"
     fi
 
     # Single restart: new host keys + hardening

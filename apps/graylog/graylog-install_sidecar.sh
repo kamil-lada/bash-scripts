@@ -5,7 +5,7 @@
 # /usr/lib/graylog-sidecar/). Re-running upgrades the package and rewrites the config.
 #
 # Unattended: preset any of the settings in the environment, e.g.
-#   GRAYLOG_ADDRESS=https://graylog:9000/api/ GRAYLOG_API_TOKEN=xxx GRAYLOG_TAGS=linux,web \
+#   GRAYLOG_ADDRESS=graylog.example.com GRAYLOG_API_TOKEN=xxx GRAYLOG_TAGS=linux,web \
 #   GRAYLOG_TLS_SKIP_VERIFY=n bash graylog-install_sidecar.sh
 set -eEuo pipefail
 
@@ -24,12 +24,7 @@ main() {
     codename=$(detect_debian_version)
     log_success "Debian $codename ($(dpkg --print-architecture))$(is_lxc && echo ', LXC')"
 
-    get_opt GRAYLOG_ADDRESS "Graylog server URL (e.g., https://graylog:9000/api/)" "" validate_url
-    # Sidecar needs the API endpoint
-    [[ "$GRAYLOG_ADDRESS" =~ /api/?$ ]] || GRAYLOG_ADDRESS="${GRAYLOG_ADDRESS%/}/api/"
-    get_opt GRAYLOG_API_TOKEN "Graylog API token"
-    get_opt GRAYLOG_TAGS "Tags (comma separated)" "linux"
-    get_yn GRAYLOG_TLS_SKIP_VERIFY "Skip TLS certificate verification (self-signed)?" n
+    get_graylog_opts
 
     if ! install_graylog "$GRAYLOG_ADDRESS" "$GRAYLOG_API_TOKEN" "$GRAYLOG_TAGS" "$GRAYLOG_TLS_SKIP_VERIFY"; then
         log_error "Graylog Sidecar installation failed. Check $LOGFILE for details"

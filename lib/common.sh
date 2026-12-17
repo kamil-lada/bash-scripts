@@ -764,6 +764,12 @@ secure_root_account() {
     run_cmd "Locking root account" passwd -l root
 }
 
+# 0 if any installed package provides ssh-server (openssh-server, dropbear-bin, tinysshd, ...)
+has_ssh_server() {
+    dpkg-query -W -f='${db:Status-Abbrev}|${Package}|${Provides}\n' 2>/dev/null \
+        | awk -F'|' '$1 ~ /^ii/ && ($2 == "openssh-server" || $3 ~ /(^|, )ssh-server( |,|$)/) {f=1} END {exit !f}'
+}
+
 install_base_packages() {
     apt_update
 
@@ -771,6 +777,11 @@ install_base_packages() {
 
     if ! is_lxc; then
         base_packages+=(qemu-guest-agent parted)
+    fi
+    if has_ssh_server; then
+        log_info "SSH server already installed — openssh-server not added"
+    else
+        base_packages+=(openssh-server)
     fi
 
     run_cmd "Installing base packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${base_packages[@]}"
